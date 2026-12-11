@@ -6,11 +6,14 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { ipcMain } = require('electron');
-const { DEFAULTS, createMatcher, WordCommandMatcher, buildAction, expandMappings, monotonicNow, phraseList, libraryWord } = require('./core');
+const { DEFAULTS, createMatcher, WordCommandMatcher, buildAction, expandMappings, monotonicNow, phraseList, libraryWord, isGamepad } = require('./core');
 const { Worker } = require('node:worker_threads');
 const { execFile } = require('node:child_process');
 const { createKeyController } = require('./key-controller');
 const { createNativeInput } = require('./native-input');
+const { DRIVER_URL } = require('./gamepad');
+const { createXInput } = require('./xinput');
+const { createGamepadMerge } = require('./gamepad-merge');
 const { createLogger } = require('./logger');
 const { sameOrigin, microphoneCheck } = require('./permissions');
 const {validateStore,changeProfile,changeProfileWords,exportProfiles,importProfiles,defaultStore,GENERAL_ID}=require('./profiles');
@@ -72,7 +75,7 @@ catch (error) {
 }
 logger.write('settings.loaded', { config, fallback: Boolean(startupWarning), warning: startupWarning });
 let matcher = createMatcher(config);
-let win, server, origin, native, capture = null;
+let win, server, origin, native, gamepadMerge, capture = null;
 let armed = false, listening = false, voiceReady = false, epoch = 0, acceptUntil = 0, enrolling = false;
 let stopping = false, quitting = false;
 let tray = null, trayState = '', trayImages = {}, appIcon = null, trayHintShown = false, lastOnsetAt = 0;
@@ -137,7 +140,7 @@ function rebuildMatcher(keepState = false) {
 }
 function persist(next, { keepState = false } = {}){
   if(fs.existsSync(CONFIG)&&!fs.existsSync(CONFIG+'.before-profiles.json'))fs.copyFileSync(CONFIG,CONFIG+'.before-profiles.json');
-  fs.writeFileSync(CONFIG+'.tmp',JSON.stringify(next,null,2),'utf8');fs.renameSync(CONFIG+'.tmp',CONFIG);config=next;rebuildMatcher(keepState);emitState();updateOverlay();
+  fs.writeFileSync(CONFIG+'.tmp',JSON.stringify(next,null,2),'utf8');fs.renameSync(CONFIG+'.tmp',CONFIG);config=next;gamepadMerge?.set(config.gamepadMerge);rebuildMatcher(keepState);emitState();updateOverlay();
 }
 function showWindow() { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
 function replaceConfig(reason) {
@@ -176,9 +179,9 @@ function switchProfileFromTray(id) {
 }
 // Appearance, sound and tray options: applied immediately, listening is not interrupted.
 function applyPrefs(value) {
-  const next = validateStore({ ...config, theme: value.theme ?? config.theme, sound: value.sound ?? config.sound, closeToTray: value.closeToTray ?? config.closeToTray });
+  const next = validateStore({ ...config, theme: value.theme ?? config.theme, sound: value.sound ?? config.sound, closeToTray: value.closeToTray ?? config.closeToTray, gamepadMerge: value.gamepadMerge ?? config.gamepadMerge });
   persist(next, { keepState: true }); nativeTheme.themeSource = config.theme;
-  post('prefs-changed', { theme: config.theme, sound: config.sound, closeToTray: config.closeToTray });
+  post('prefs-changed', { theme: config.theme, sound: config.sound, closeToTray: config.closeToTray, gamepadMerge: config.gamepadMerge });
   return config;
 }
 function updateOverlay(){
@@ -358,6 +361,16 @@ async function prepareNative() {
     worker.once('error', error => { clearTimeout(timeout); reject(error); stop('sherpa-worker-error'); });
   });
 }
+const gamepadStatus = () => ({ ok: true, ...native.gamepad.status(), merge: gamepadMerge.status() });
+// The virtual gamepad is plugged in before listening starts, so that the first command is not lost, and only when a command needs it.
+// Returns a warning for the window; without the gamepad the other commands work as usual.
+async function prepareGamepad() {
+  if (config.outputMode !== 'keyboard') return '';
+  if (!config.mappings.some(mapping => mapping.language === config.language && isGamepad(mapping.key))) { if (!gamepadMerge.enabled()) native.gamepad.disconnect(); return ''; }
+  const result = await native.gamepad.connect();
+  logger.write('gamepad.connect', result, result.ok ? 'info' : 'warn');
+  return result.ok ? '' : `Кнопки геймпада не сработают: ${result.reason}`;
+}
 const engineOpen = () => enrolling || armed && listening;
 function installIpc() {
   ipcMain.handle('settings:load', event => {
@@ -460,12 +473,15 @@ function installIpc() {
       return { ok: false, error: 'Сначала подготовьте микрофон и модель распознавания.' };
     }
     await ensureClassifier();
+    const warning = await prepareGamepad();
     armed = true; arbiter.reset();
     logger.write('listener.armed', { language: config.language, outputMode: config.outputMode, listenMode: config.listenMode, holdKey: config.holdKey });
     if (config.listenMode === 'always') setListening(true);
     else emitState();
-    return { ok: true, state: state() };
+    return { ok: true, state: state(), warning };
   });
+  ipcMain.handle('gamepad:status', event => trusted(event) ? gamepadStatus() : { ok: false });
+  ipcMain.handle('gamepad:driver-page', event => { if (trusted(event)) shell.openExternal(DRIVER_URL); });
   ipcMain.handle('voice:ready', (event, ready) => {
     if (!trusted(event)) return;
     voiceReady = ready === true;
@@ -628,6 +644,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 async function startServer() {
   const files = {
     '/': path.join(ROOT, 'ui', 'index.html'),
+    '/key-picker.js': path.join(ROOT, 'ui', 'key-picker.js'),
     '/app.js': path.join(ROOT, 'ui', 'app.js'),
     '/classifier.js': path.join(ROOT, 'ui', 'classifier.js'),
     '/data.js': path.join(ROOT, 'ui', 'data.js'),
@@ -667,7 +684,9 @@ else {
   app.whenReady().then(async () => {
     try {
       nativeTheme.themeSource = config.theme;
-      native = createNativeInput(inputOptions);
+      const xinput = createXInput();
+      native = createNativeInput({ ...inputOptions, gamepadOptions: { slots: xinput.slots, onRumble: (large, small) => gamepadMerge.rumble(large, small) } });
+      gamepadMerge = createGamepadMerge({ gamepad: native.gamepad, xinput, onChange: () => { if (quitting) return; const status = gamepadStatus(); logger.write('gamepad.merge', status); post('gamepad-status', status); } });
       await startServer();
       session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
         callback(contents === win?.webContents && sameOrigin(contents.getURL(), origin) && permission === 'media' && details.mediaTypes?.every(type => type === 'audio'));
@@ -703,6 +722,7 @@ else {
       await win.loadURL(`${origin}/`);
       createTray();
       await createOverlay();
+      gamepadMerge.set(config.gamepadMerge);
       win.on('closed',()=>{if(overlayWindow&&!overlayWindow.isDestroyed())overlayWindow.close();});
       const hotkeyRegistered = globalShortcut.register('Control+Shift+F8', () => stop('emergency-hotkey'));
       logger.write('hotkey.registered', { accelerator: 'Control+Shift+F8', ok: hotkeyRegistered }, hotkeyRegistered ? 'info' : 'warn');
@@ -718,7 +738,7 @@ else {
     quitting = true;
     if (stopping) return;
     stopping = true;
-    stop('app-quit'); clearInterval(tickTimer); clearTimeout(finalizeTimer);clearInterval(overlayTimer);
+    stop('app-quit'); gamepadMerge?.set(false); native?.gamepad.disconnect(); clearInterval(tickTimer); clearTimeout(finalizeTimer);clearInterval(overlayTimer);
     globalShortcut.unregisterAll(); server?.close(); tray?.destroy();
     nativeWorker?.terminate(); capture?.stop(); classifierTraining?.cancel(); stopClassifier();
     logger.write('app.exit');

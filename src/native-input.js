@@ -1,7 +1,8 @@
 'use strict';
 const koffi = require('koffi');
-const { KEYS } = require('./core');
+const { isGamepad } = require('./core');
 const { createKeyController } = require('./key-controller');
+const { createGamepad } = require('./gamepad');
 
 const SPECIAL = {
   SPACE: 0x20, TAB: 0x09, ENTER: 0x0d, ESCAPE: 0x1b, BACKSPACE: 0x08,
@@ -47,7 +48,8 @@ function createNativeInput(options = {}) {
   });
   if (koffi.sizeof(MOUSE_INPUT) !== 40) throw new Error('Нужна 64-битная версия Windows и Node.js.');
   const sendMouse = user32.func('uint32 __stdcall SendInput(uint32 cInputs, VK_MOUSE_INPUT *pInputs, int cbSize)');
-  const isDown = key => { const vk = vkOf(key); return vk !== undefined && Boolean(getAsyncKeyState(vk) & 0x8000); };
+  const gamepad = options.gamepad || createGamepad(options.gamepadOptions);
+  const isDown = key => { if (isGamepad(key)) return gamepad.isDown(key); const vk = vkOf(key); return vk !== undefined && Boolean(getAsyncKeyState(vk) & 0x8000); };
   // Modifiers held by this program are excluded: they would otherwise block our own next command.
   const modifiersDown = (exclude = []) => [['SHIFT', 0x10], ['CTRL', 0x11], ['ALT', 0x12], ['', 0x5b], ['', 0x5c]]
     .some(([name, vk]) => !exclude.includes(name) && getAsyncKeyState(vk) & 0x8000);
@@ -62,6 +64,7 @@ function createNativeInput(options = {}) {
     return sendMouse(1, [{ ...base, mouseData: button.data || 0, dwFlags: up ? button.up : button.down }], 40) === 1;
   }
   function edge(key, up) {
+    if (isGamepad(key)) return up ? gamepad.up(key) : gamepad.down(key);
     if (MOUSE_BUTTONS[key] || WHEEL[key]) return mouseEdge(key, up);
     const scan = mapVirtualKey(vkOf(key), 4);
     const data = {
@@ -71,7 +74,7 @@ function createNativeInput(options = {}) {
     };
     return sendInput(1, [data], 40) === 1;
   }
-  const controller = createKeyController({ down: key => edge(key, false), up: key => edge(key, true), isDown, modifiersDown }, options);
-  return { isDown, perform: controller.perform, tap: (key, durationMs = 65) => controller.perform({ key, durationMs }), release: controller.cancelAll, activeKeys: controller.activeKeys };
+  const controller = createKeyController({ down: key => edge(key, false), up: key => edge(key, true), isDown, modifiersDown, reason: key => isGamepad(key) ? gamepad.reason() : '' }, options);
+  return { gamepad, isDown, perform: controller.perform, tap: (key, durationMs = 65) => controller.perform({ key, durationMs }), release: controller.cancelAll, activeKeys: controller.activeKeys };
 }
 module.exports = { createNativeInput, vkOf, MOUSE_BUTTONS, WHEEL };

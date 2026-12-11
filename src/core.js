@@ -20,19 +20,35 @@
   ];
   // Mouse buttons and wheel notches are assignable like keys; the wheel has no "hold".
   const MOUSE_KEYS = ['MOUSE_LEFT', 'MOUSE_RIGHT', 'MOUSE_MIDDLE', 'MOUSE_X1', 'MOUSE_X2', 'WHEEL_UP', 'WHEEL_DOWN', 'WHEEL_LEFT', 'WHEEL_RIGHT'];
-  const KEYS = [...KEYBOARD_KEYS, ...MOUSE_KEYS];
+  // Buttons of the virtual gamepad; a stick direction is a full tilt. Named after the Xbox pad, the PlayStation name is in the description.
+  const GAMEPAD_KEYS = ['PAD_A', 'PAD_B', 'PAD_X', 'PAD_Y', 'PAD_LB', 'PAD_RB', 'PAD_LT', 'PAD_RT', 'PAD_BACK', 'PAD_START', 'PAD_GUIDE', 'PAD_L3', 'PAD_R3',
+    'PAD_UP', 'PAD_DOWN', 'PAD_LEFT', 'PAD_RIGHT', 'PAD_LS_UP', 'PAD_LS_DOWN', 'PAD_LS_LEFT', 'PAD_LS_RIGHT', 'PAD_RS_UP', 'PAD_RS_DOWN', 'PAD_RS_LEFT', 'PAD_RS_RIGHT'];
+  const KEYS = [...KEYBOARD_KEYS, ...MOUSE_KEYS, ...GAMEPAD_KEYS];
   const MODIFIERS = ['CTRL', 'SHIFT', 'ALT'];
   const KEY_LABELS = {
     MOUSE_LEFT: 'ЛКМ', MOUSE_RIGHT: 'ПКМ', MOUSE_MIDDLE: 'СКМ', MOUSE_X1: 'Мышь 4', MOUSE_X2: 'Мышь 5',
-    WHEEL_UP: 'Колесо ↑', WHEEL_DOWN: 'Колесо ↓', WHEEL_LEFT: 'Колесо ←', WHEEL_RIGHT: 'Колесо →'
+    WHEEL_UP: 'Колесо ↑', WHEEL_DOWN: 'Колесо ↓', WHEEL_LEFT: 'Колесо ←', WHEEL_RIGHT: 'Колесо →',
+    PAD_A: 'Пад A', PAD_B: 'Пад B', PAD_X: 'Пад X', PAD_Y: 'Пад Y', PAD_LB: 'LB', PAD_RB: 'RB', PAD_LT: 'LT', PAD_RT: 'RT',
+    PAD_BACK: 'Back', PAD_START: 'Start', PAD_GUIDE: 'Guide', PAD_L3: 'L3', PAD_R3: 'R3',
+    PAD_UP: 'Пад ↑', PAD_DOWN: 'Пад ↓', PAD_LEFT: 'Пад ←', PAD_RIGHT: 'Пад →',
+    PAD_LS_UP: 'Л.стик ↑', PAD_LS_DOWN: 'Л.стик ↓', PAD_LS_LEFT: 'Л.стик ←', PAD_LS_RIGHT: 'Л.стик →',
+    PAD_RS_UP: 'П.стик ↑', PAD_RS_DOWN: 'П.стик ↓', PAD_RS_LEFT: 'П.стик ←', PAD_RS_RIGHT: 'П.стик →'
   };
   const KEY_DESCRIPTIONS = {
     MOUSE_LEFT: 'Мышь · левая кнопка', MOUSE_RIGHT: 'Мышь · правая кнопка', MOUSE_MIDDLE: 'Мышь · средняя кнопка',
     MOUSE_X1: 'Мышь · боковая 1 (назад)', MOUSE_X2: 'Мышь · боковая 2 (вперёд)',
-    WHEEL_UP: 'Колесо вверх', WHEEL_DOWN: 'Колесо вниз', WHEEL_LEFT: 'Колесо влево', WHEEL_RIGHT: 'Колесо вправо'
+    WHEEL_UP: 'Колесо вверх', WHEEL_DOWN: 'Колесо вниз', WHEEL_LEFT: 'Колесо влево', WHEEL_RIGHT: 'Колесо вправо',
+    PAD_A: 'Геймпад · A (✕ на PlayStation)', PAD_B: 'Геймпад · B (○ на PlayStation)', PAD_X: 'Геймпад · X (□ на PlayStation)', PAD_Y: 'Геймпад · Y (△ на PlayStation)',
+    PAD_LB: 'Геймпад · левый бампер LB (L1)', PAD_RB: 'Геймпад · правый бампер RB (R1)', PAD_LT: 'Геймпад · левый курок LT (L2), до упора', PAD_RT: 'Геймпад · правый курок RT (R2), до упора',
+    PAD_BACK: 'Геймпад · Back / View (Share, Create)', PAD_START: 'Геймпад · Start / Menu (Options)', PAD_GUIDE: 'Геймпад · Guide, кнопка Xbox (PS)',
+    PAD_L3: 'Геймпад · нажать левый стик (L3)', PAD_R3: 'Геймпад · нажать правый стик (R3)',
+    PAD_UP: 'Геймпад · крестовина вверх', PAD_DOWN: 'Геймпад · крестовина вниз', PAD_LEFT: 'Геймпад · крестовина влево', PAD_RIGHT: 'Геймпад · крестовина вправо',
+    PAD_LS_UP: 'Геймпад · левый стик вверх до упора', PAD_LS_DOWN: 'Геймпад · левый стик вниз до упора', PAD_LS_LEFT: 'Геймпад · левый стик влево до упора', PAD_LS_RIGHT: 'Геймпад · левый стик вправо до упора',
+    PAD_RS_UP: 'Геймпад · правый стик вверх до упора', PAD_RS_DOWN: 'Геймпад · правый стик вниз до упора', PAD_RS_LEFT: 'Геймпад · правый стик влево до упора', PAD_RS_RIGHT: 'Геймпад · правый стик вправо до упора'
   };
   const MODIFIER_LABELS = { CTRL: 'Ctrl', SHIFT: 'Shift', ALT: 'Alt' };
   const isWheel = key => typeof key === 'string' && key.startsWith('WHEEL_');
+  const isGamepad = key => typeof key === 'string' && key.startsWith('PAD_');
   function canonicalModifiers(list) {
     const wanted = new Set(Array.isArray(list) ? list : []);
     return MODIFIERS.filter(name => wanted.has(name));
@@ -44,7 +60,7 @@
     microphoneLabel: '', outputMode: 'preview', keyDurationMs: 65, confidenceThreshold: 0.85,
     commandMode: 'words', modelId: 'gigaam', captureMode: 'chromium', classifierEnabled: true, wordStabilityMs: 0, prefixMatch: true, speechEndMs: 250, queueGapMs: 80,
     overlay: { enabled: true, orientation: 'horizontal', anchor: 'top', offsetX: 0, offsetY: 100, size: 44, retentionMs: 2500 },
-    sound: { enabled: true, volume: 40, onMatch: true, onPress: true }, theme: 'system', closeToTray: true,
+    sound: { enabled: true, volume: 40, onMatch: true, onPress: true }, theme: 'system', closeToTray: true, gamepadMerge: false,
     mappings: [
       { id: 'ru-q', phrase: 'первый', key: 'Q', language: 'ru' },
       { id: 'ru-w', phrase: 'второй', key: 'W', language: 'ru' },
@@ -122,7 +138,8 @@
       if (mapping.modifiers !== undefined && (!Array.isArray(mapping.modifiers) || mapping.modifiers.some(name => !MODIFIERS.includes(name)))) {
         throw new Error(`Строка ${index + 1}: модификаторы — только Ctrl, Shift и Alt.`);
       }
-      const modifiers = canonicalModifiers(mapping.modifiers);
+      // Ctrl, Shift and Alt belong to the keyboard: a gamepad button goes without them
+      const modifiers = isGamepad(mapping.key) ? [] : canonicalModifiers(mapping.modifiers);
       const own = new Set(), phrases = [];
       for (const raw of list) {
         const phrase = cleanPhrase(raw);
@@ -159,7 +176,7 @@
       speechEndMs: Number.isInteger(input.speechEndMs) && input.speechEndMs >= 120 && input.speechEndMs <= 1500 ? input.speechEndMs : 250,
       queueGapMs: bounded(input.queueGapMs, 20, 1000, 80),
       overlay: validateOverlay(input.overlay), sound: validateSound(input.sound), theme: ['system', 'light', 'dark'].includes(input.theme) ? input.theme : 'system',
-      closeToTray: input.closeToTray !== false, outputMode: input.outputMode, keyDurationMs: 65, mappings,
+      closeToTray: input.closeToTray !== false, gamepadMerge: input.gamepadMerge === true, outputMode: input.outputMode, keyDurationMs: 65, mappings,
       // the words of the neural network of the profile: the ones chosen in the classifier plus every word used by a command
       neuralWords: [...new Set([...(Array.isArray(input.neuralWords) ? input.neuralWords : []).map(libraryWord).filter(Boolean), ...mappings.flatMap(mapping => mapping.trainedWords)])].slice(0, 100)
     };
@@ -292,5 +309,5 @@
   function validateOverlay(value = {}) {
     return { enabled: value.enabled !== false, orientation: value.orientation === 'vertical' ? 'vertical' : 'horizontal', anchor: ['top','bottom','left','right'].includes(value.anchor) ? value.anchor : 'top', offsetX: bounded(value.offsetX,-10000,10000,0), offsetY: bounded(value.offsetY,-10000,10000,100), size: bounded(value.size,28,80,44), retentionMs: bounded(value.retentionMs,500,15000,2500) };
   }
-  return { monotonicNow, libraryWord, trainedList, KEYS, KEYBOARD_KEYS, MOUSE_KEYS, MODIFIERS, KEY_LABELS, KEY_DESCRIPTIONS, MODIFIER_LABELS, isWheel, canonicalModifiers, keyLabel, actionLabel, validateSound, DEFAULTS, MAX_PHRASES, normalize, cleanPhrase, phraseList, expandMappings, speechKey, validateConfig, validateOverlay, CommandMatcher, WordCommandMatcher, createMatcher, buildAction };
+  return { monotonicNow, libraryWord, trainedList, KEYS, KEYBOARD_KEYS, MOUSE_KEYS, GAMEPAD_KEYS, MODIFIERS, KEY_LABELS, KEY_DESCRIPTIONS, MODIFIER_LABELS, isWheel, isGamepad, canonicalModifiers, keyLabel, actionLabel, validateSound, DEFAULTS, MAX_PHRASES, normalize, cleanPhrase, phraseList, expandMappings, speechKey, validateConfig, validateOverlay, CommandMatcher, WordCommandMatcher, createMatcher, buildAction };
 });

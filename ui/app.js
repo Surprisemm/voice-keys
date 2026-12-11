@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const { KEYS, KEYBOARD_KEYS, MODIFIERS, MODIFIER_LABELS, KEY_DESCRIPTIONS, normalize, cleanPhrase, speechKey, phraseList, isWheel, actionLabel } = window.VoiceKeysCore;
+const { KEYS, KEYBOARD_KEYS, MODIFIERS, MODIFIER_LABELS, KEY_DESCRIPTIONS, normalize, cleanPhrase, speechKey, phraseList, isWheel, isGamepad, keyLabel, actionLabel } = window.VoiceKeysCore;
+const { pressedOnGamepads, createPicker } = window.VoiceKeysPicker;
 const { microphoneOptions } = window.VoiceKeysMicrophones;
 let config, currentState, dirty = false, busy = false, ready = false;
 const models = new Map();
@@ -114,11 +115,10 @@ window.addEventListener('error', event => diagnose('ui.error', `${event.message}
 window.addEventListener('unhandledrejection', event => diagnose('ui.unhandled_rejection', `${event.reason?.message || event.reason}\n${event.reason?.stack || ''}`));
 function notice(message, success = false) { $('notice').textContent = message; $('notice').classList.toggle('success', success); $('notice').classList.toggle('hidden', !message); }
 function option(value, text = value) { const element = document.createElement('option'); element.value = value; element.textContent = text; return element; }
-function keyOptions(select, selected, keys = KEYS) {
-  const named = key => option(key, KEY_DESCRIPTIONS[key] || key);
+function keyOptions(select, selected, keys) {
   const groups = [['Буквы и цифры', keys.filter(key => /^[A-Z0-9]$/.test(key))], ['F-клавиши', keys.filter(key => /^F\d/.test(key))],
-    ['Другие клавиши', keys.filter(key => !/^[A-Z0-9]$|^F\d|^MOUSE_|^WHEEL_/.test(key))], ['Мышь', keys.filter(key => key.startsWith('MOUSE_'))], ['Колесо мыши', keys.filter(key => key.startsWith('WHEEL_'))]];
-  for (const [label, list] of groups) { if (!list.length) continue; const group = document.createElement('optgroup'); group.label = label; for (const key of list) group.append(named(key)); select.append(group); }
+    ['Другие клавиши', keys.filter(key => !/^[A-Z0-9]$|^F\d/.test(key))]];
+  for (const [label, list] of groups) { if (!list.length) continue; const group = document.createElement('optgroup'); group.label = label; for (const key of list) group.append(option(key)); select.append(group); }
   select.value = selected;
 }
 // Every change is saved by itself shortly after the last one. The form is not redrawn by an automatic save, so typing is never interrupted.
@@ -151,6 +151,11 @@ function updateRows() {
   }
   $('count').textContent = `${shown} / ${$('mappings').children.length}`;
   $('commands-caption').textContent = `${language === 'ru' ? 'Русские' : 'English'} · ${$('command-mode').value === 'words' ? 'каждое слово → своё действие' : 'целая фраза → действие'}`;
+  for (const row of $('mappings').children) {
+    const value = row.querySelector('.row-key').value, pad = isGamepad(value), button = row.querySelector('.key-button');
+    button.textContent = keyLabel(value); button.title = `${KEY_DESCRIPTIONS[value] || `Клавиша ${value}`}. Нажмите, чтобы выбрать другую на рисунке клавиатуры, мыши или геймпада.`;
+    row.querySelector('.mods').classList.toggle('off', pad); if (pad) setModifiers(row, []);
+  }
   for(const row of $('mappings').children){if(isWheel(row.querySelector('.row-key').value))row.querySelector('.row-action').value='tap';const hold=row.querySelector('.row-action').value==='hold';row.querySelector('.hold-time').hidden=!hold;row.classList.toggle('is-hold',hold||row.querySelector('.row-action').value==='toggle');}
 }
 function addRow(mapping = { id: crypto.randomUUID(), phrase: '', key: 'Q', language: $('language').value }) {
@@ -163,16 +168,17 @@ function addRow(mapping = { id: crypto.randomUUID(), phrase: '', key: 'Q', langu
   const phraseBox = document.createElement('div'); phraseBox.className = 'phrase-box'; phraseBox.append(phrase, voice);
   const neural = document.createElement('div'); neural.className = 'neural-box';
   const language = document.createElement('select'); language.className = 'row-language'; language.append(option('ru', 'Русский'), option('en', 'English')); language.value = mapping.language; language.setAttribute('aria-label', 'Язык фразы');
-  const key = document.createElement('select'); key.className = 'row-key'; keyOptions(key, mapping.key); key.setAttribute('aria-label', 'Клавиша команды');
-  const capture = document.createElement('button'); capture.className = 'capture'; capture.textContent = '⌨'; capture.title = 'Нажмите, затем нужную клавишу, сочетание с Ctrl/Shift/Alt, кнопку мыши (средняя, боковые) или прокрутите колесо. Esc отменяет.'; capture.setAttribute('aria-label', 'Назначить нажатием клавиши');
-  capture.onclick = () => { cancelCapture(); capturingButton = capture; capture.classList.add('waiting'); capture.textContent = '…'; notice('Нажмите клавишу или сочетание, среднюю или боковую кнопку мыши, либо прокрутите колесо. Esc — отмена.'); };
+  const key = document.createElement('input'); key.type = 'hidden'; key.className = 'row-key'; key.value = mapping.key;
+  const keyButton = document.createElement('button'); keyButton.type = 'button'; keyButton.className = 'key-button'; keyButton.setAttribute('aria-haspopup', 'dialog'); keyButton.onclick = () => openPicker(row);
+  const capture = document.createElement('button'); capture.className = 'capture'; capture.textContent = '⌨'; capture.title = 'Нажмите, затем нужную клавишу, сочетание с Ctrl/Shift/Alt, кнопку мыши (средняя, боковые), кнопку геймпада или прокрутите колесо. Esc отменяет.'; capture.setAttribute('aria-label', 'Назначить нажатием клавиши');
+  capture.onclick = () => { cancelCapture(); capturingButton = capture; capture.classList.add('waiting'); capture.textContent = '…'; notice('Нажмите клавишу или сочетание, среднюю или боковую кнопку мыши, кнопку геймпада либо прокрутите колесо. Esc — отмена.'); watchGamepads(capture); };
   const mods = document.createElement('div'); mods.className = 'mods'; mods.setAttribute('role', 'group'); mods.setAttribute('aria-label', 'Модификаторы');
   for (const name of MODIFIERS) {
     const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'mod'; chip.dataset.mod = name; chip.textContent = MODIFIER_LABELS[name];
     chip.setAttribute('aria-pressed', String((mapping.modifiers || []).includes(name))); chip.title = `Удерживать ${MODIFIER_LABELS[name]} вместе с клавишей`;
     chip.onclick = () => { chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true')); markDirty(); }; mods.append(chip);
   }
-  const picker = document.createElement('div'); picker.className = 'key-picker'; picker.append(mods, key, capture);
+  const picker = document.createElement('div'); picker.className = 'key-picker'; picker.append(mods, key, keyButton, capture);
   const action = document.createElement('select'); action.className = 'row-action'; action.append(option('tap', 'Нажать'), option('hold', 'Удержать'), option('toggle', 'Переключить')); action.value = mapping.actionType || 'tap'; action.setAttribute('aria-label', 'Тип действия'); action.title = 'Нажать — короткое нажатие. Удержать — держать заданное время. Переключить — зажать клавишу до повторной команды или до вашего нажатия на неё.';
   const duration = document.createElement('input'); duration.type = 'number'; duration.className = 'row-duration'; duration.min = '20'; duration.max = '10000'; duration.step = '10'; duration.value = mapping.actionType === 'hold' ? mapping.durationMs ?? 1000 : 65; duration.setAttribute('aria-label', 'Длительность удержания в миллисекундах');
   duration.disabled = action.value !== 'hold';
@@ -180,7 +186,7 @@ function addRow(mapping = { id: crypto.randomUUID(), phrase: '', key: 'Q', langu
   duration.oninput = markDirty;
   const remove = document.createElement('button'); remove.className = 'remove'; remove.textContent = '×'; remove.setAttribute('aria-label', 'Удалить назначение'); remove.title = 'Удалить';
   remove.onclick = () => { cancelCapture(); row.remove(); updateRows(); markDirty(); };
-  phrase.oninput = () => { updateRows(); markDirty(); }; language.onchange = () => { updateRows(); markDirty(); }; key.onchange = () => { updateRows(); markDirty(); };
+  phrase.oninput = () => { updateRows(); markDirty(); }; language.onchange = () => { updateRows(); markDirty(); };
   const holdTime = document.createElement('label'); holdTime.className = 'hold-time'; holdTime.title = 'Сколько миллисекунд держать клавишу'; holdTime.append(duration, document.createTextNode('мс'));
   const actionBox = document.createElement('div'); actionBox.className = 'action-box'; actionBox.append(action, holdTime);
   cells[0].append(phraseBox, neural); cells[1].append(language); cells[2].append(picker); cells[3].append(actionBox); cells[4].append(remove); row.append(...cells); row.dataset.trained = JSON.stringify(window.VoiceKeysCore.trainedList(mapping)); $('mappings').append(row); renderNeural(row); updateRows(); return phrase;
@@ -192,10 +198,38 @@ function keyFromCode(code) {
   return { Space: 'SPACE', Tab: 'TAB', Enter: 'ENTER', Backspace: 'BACKSPACE', Delete: 'DELETE', Insert: 'INSERT', Home: 'HOME', End: 'END', PageUp: 'PAGEUP', PageDown: 'PAGEDOWN', ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', NumpadAdd: 'NUMADD', NumpadSubtract: 'NUMSUBTRACT', NumpadMultiply: 'NUMMULTIPLY', NumpadDivide: 'NUMDIVIDE', NumpadDecimal: 'NUMDECIMAL', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', Backquote: '`' }[code] || null;
 }
 const MODIFIER_CODES = new Set(['ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight']);
-function assignCaptured(key, modifiers) {
-  const row = capturingButton.closest('tr'); row.querySelector('.row-key').value = key;
-  for (const chip of row.querySelectorAll('.mod')) chip.setAttribute('aria-pressed', String(modifiers.includes(chip.dataset.mod)));
+function setModifiers(row, modifiers) { for (const chip of row.querySelectorAll('.mod')) chip.setAttribute('aria-pressed', String(modifiers.includes(chip.dataset.mod))); }
+const rowModifiers = row => [...row.querySelectorAll('.mod[aria-pressed=true]')].map(chip => chip.dataset.mod);
+function assignKey(row, key, modifiers) {
+  row.querySelector('.row-key').value = key; setModifiers(row, modifiers);
   cancelCapture(); updateRows(); markDirty(); notice(`Назначено: ${actionLabel(key, modifiers)}.`, true);
+}
+function assignCaptured(key, modifiers) { assignKey(capturingButton.closest('tr'), key, modifiers); }
+// Assigning by a press on a real gamepad: the page has to ask for its state. Buttons held before the capture do not count until they are released.
+function watchGamepads(button) {
+  let held = pressedOnGamepads(navigator.getGamepads());
+  const poll = () => {
+    if (capturingButton !== button) return;
+    const pressed = pressedOnGamepads(navigator.getGamepads()), fresh = [...pressed].find(key => !held.has(key));
+    if (fresh) { assignCaptured(fresh, []); return; }
+    held = pressed; requestAnimationFrame(poll);
+  };
+  requestAnimationFrame(poll);
+}
+const keyPicker = createPicker({
+  elements: { dialog: $('key-dialog'), title: $('key-title'), tabs: $('key-tabs'), stage: $('key-stage-picker'), mods: $('key-mods'), hint: $('key-hint'), pad: $('key-pad'), padLink: $('key-pad-link'), close: $('key-close') },
+  driverStatus: () => window.voiceKeys.gamepadStatus(), onDriverPage: () => window.voiceKeys.gamepadDriverPage()
+});
+function openPicker(row) {
+  cancelCapture();
+  const used = new Map(), language = row.querySelector('.row-language').value, first = item => rowPhrases(item)[0] || rowNeural(item)[0] || '';
+  for (const other of $('mappings').children) {
+    if (other === row || other.querySelector('.row-language').value !== language || !first(other)) continue;
+    const key = other.querySelector('.row-key').value; used.set(key, [used.get(key), `«${first(other)}»`].filter(Boolean).join(', '));
+  }
+  keyPicker.open({ phrase: first(row), key: row.querySelector('.row-key').value, modifiers: rowModifiers(row), used,
+    onPick: (key, modifiers) => { assignKey(row, key, modifiers); row.querySelector('.key-button').focus(); },
+    onModifiers: modifiers => { setModifiers(row, modifiers); markDirty(); } });
 }
 const heldModifiers = event => [event.ctrlKey && 'CTRL', event.shiftKey && 'SHIFT', event.altKey && 'ALT'].filter(Boolean);
 document.addEventListener('keydown', event => {
@@ -203,7 +237,7 @@ document.addEventListener('keydown', event => {
   if (event.code === 'Escape') { cancelCapture(); notice(''); return; }
   if (MODIFIER_CODES.has(event.code)) return;
   if (event.metaKey) { notice('Win в сочетаниях не поддерживается: используйте Ctrl, Shift или Alt.'); return; }
-  const key = keyFromCode(event.code); if (!key) { notice('Эта клавиша не поддерживается. Выберите её из списка, если она там есть.'); return; }
+  const key = keyFromCode(event.code); if (!key) { notice('Эта клавиша не поддерживается. Выберите другую или откройте рисунок клавиатуры.'); return; }
   assignCaptured(key, heldModifiers(event));
 }, true);
 document.addEventListener('mousedown', event => {
@@ -529,11 +563,24 @@ function playTone(kind, force = false) {
 function renderPrefs() {
   const sound = config.sound || window.VoiceKeysCore.DEFAULTS.sound;
   $('sound-enabled').checked = sound.enabled; $('sound-match').checked = sound.onMatch; $('sound-press').checked = sound.onPress; $('sound-volume').value = sound.volume;
-  $('theme').value = config.theme || 'system'; $('close-to-tray').checked = config.closeToTray !== false; applyTheme(config.theme || 'system');
+  $('theme').value = config.theme || 'system'; $('close-to-tray').checked = config.closeToTray !== false; $('gamepad-merge').checked = config.gamepadMerge === true; applyTheme(config.theme || 'system');
   for (const id of ['sound-match', 'sound-press', 'sound-volume']) $(id).disabled = !sound.enabled;
 }
+// what the virtual gamepad and the real one are doing; places are the numbers of the pads in Windows, as games count them
+function renderGamepad(status) {
+  if (!status?.ok) return;
+  const { merge } = status, missing = !status.installed, lines = [];
+  if (missing) lines.push('Нужен бесплатный драйвер ViGEmBus (его же ставит DS4Windows). Установите его и перезапустите Voice Keys.');
+  else if (merge.failure) lines.push(`Не получилось: ${merge.failure}`);
+  else if (merge.enabled) {
+    lines.push(merge.realPlace ? `Ваш геймпад — ${merge.realPlace}-й, виртуальный — ${merge.virtualPlace || '…'}-й.` : `Ваш геймпад не найден: включите его. Виртуальный — ${merge.virtualPlace || '…'}-й.`);
+    if (merge.realPlace && merge.virtualPlace > 1) lines.push('Игры, которые слушают только первый геймпад, не увидят голосовых команд. Выключите свой геймпад и через 3 секунды включите снова: виртуальный займёт первое место.');
+    if (merge.realPlace) lines.push('Игра видит оба геймпада. Если она слушает все сразу, нажатия рук приходят с двух одинаково, обычно это незаметно. Если игра считает второй геймпад вторым игроком, скройте свой геймпад от игр программой HidHide, разрешив его Voice Keys.');
+  }
+  $('gamepad-state').textContent = lines.join(' '); $('gamepad-state').classList.toggle('bad', missing || Boolean(merge.failure)); $('gamepad-driver').hidden = !missing;
+}
 async function savePrefs() {
-  const prefs = { theme: $('theme').value, closeToTray: $('close-to-tray').checked, sound: { enabled: $('sound-enabled').checked, volume: Number($('sound-volume').value), onMatch: $('sound-match').checked, onPress: $('sound-press').checked } };
+  const prefs = { theme: $('theme').value, closeToTray: $('close-to-tray').checked, gamepadMerge: $('gamepad-merge').checked, sound: { enabled: $('sound-enabled').checked, volume: Number($('sound-volume').value), onMatch: $('sound-match').checked, onPress: $('sound-press').checked } };
   Object.assign(config, prefs); renderPrefs();
   const result = await window.voiceKeys.setPrefs(prefs); if (!result.ok) notice(result.error || 'Не удалось сохранить параметры.');
 }
@@ -552,7 +599,8 @@ async function boot() {
   window.voiceKeys.onCaptureEnded(reason => { if (!nativeCapture) return; nativeCapture = null; diagnose('microphone.ended', `wasapi: ${reason}`); onMicrophoneEnded(); });
   window.voiceKeys.onConfigReplaced(async value => { if (busy || enrollment) return; await adoptConfig(value); notice(`Профиль: ${config.profiles.find(p => p.id === config.activeProfileId).name}`, true); });
   window.voiceKeys.onRequestStart(() => { if (!busy && !enrollment && !currentState?.armed) $('start').click(); });
-  for (const id of ['sound-enabled', 'sound-match', 'sound-press', 'theme', 'close-to-tray']) $(id).onchange = savePrefs; $('sound-volume').onchange = savePrefs;
+  for (const id of ['sound-enabled', 'sound-match', 'sound-press', 'theme', 'close-to-tray', 'gamepad-merge']) $(id).onchange = savePrefs;
+  window.voiceKeys.onGamepadStatus(renderGamepad); window.voiceKeys.gamepadStatus().then(renderGamepad); $('gamepad-driver').onclick = () => window.voiceKeys.gamepadDriverPage(); $('sound-volume').onchange = savePrefs;
   $('sound-test').onclick = () => { playTone('match', true); setTimeout(() => playTone('press', true), 160); };
   $('profile-export').onclick = async () => { if (dirty && !await save()) return; const result = await window.voiceKeys.exportProfiles(); if (result.cancelled) return; notice(result.ok ? `Сохранено профилей: ${result.count}.` : result.error, Boolean(result.ok)); };
   $('net-badge').onclick = () => openClassifier();
@@ -583,7 +631,7 @@ async function boot() {
   $('refresh-mics').onclick = () => listMicrophones(true).catch(error => notice(`Не удалось обновить микрофоны: ${error.message}`));
   navigator.mediaDevices.addEventListener('devicechange', () => { if (!currentState?.armed && !busy) listMicrophones(false).catch(error => notice(error.message)); });
   for (const [id, mode] of [['mode-preview', 'preview'], ['mode-keyboard', 'keyboard']]) $(id).onclick = () => { config.outputMode = mode; updateMode(); markDirty(); };
-  $('start').onclick = async () => { if (busy) return; if (dirty && !await save()) return; if (!await prepare()) return; const result = await window.voiceKeys.arm(true); if (!result.ok) notice(result.error || 'Не удалось включить прослушивание.'); else { notice(''); applyState(result.state); } };
+  $('start').onclick = async () => { if (busy) return; if (dirty && !await save()) return; if (!await prepare()) return; const result = await window.voiceKeys.arm(true); if (!result.ok) notice(result.error || 'Не удалось включить прослушивание.'); else { notice(result.warning || ''); applyState(result.state); } };
   $('stop').onclick = () => window.voiceKeys.arm(false); $('clear-history').onclick = () => { historyEntries = []; renderHistory(); };
   $('log-location').textContent = loaded.logs?.error ? `Ошибка журнала: ${loaded.logs.error}` : 'Команды и скорость — в логе. Аудио сохраняется только кнопкой «Записать».'; $('log-location').title = loaded.logs?.directory || '';
   $('open-logs').onclick = async () => { const result = await window.voiceKeys.openLogs(); if (!result.ok) notice(`Не удалось открыть логи: ${result.error}`); };

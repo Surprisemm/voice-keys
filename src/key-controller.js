@@ -71,7 +71,7 @@ function createKeyController(adapter, { now = monotonicNow, gapMs = 0, releaseGa
     if (!pressModifiers(task.modifiers)) { task.resolve({ ok: false, reason: 'Windows отклонила ввод модификатора. Проверьте уровень прав приложения.' }); pump(); return; }
     if (!adapter.down(task.key)) {
       for (const name of [...task.modifiers].reverse()) dropModifier(name);
-      task.resolve({ ok: false, reason: 'Windows отклонила ввод. Проверьте уровень прав приложения.' }); pump(); return;
+      task.resolve({ ok: false, reason: adapter.reason?.(task.key) || 'Windows отклонила ввод. Проверьте уровень прав приложения.' }); pump(); return;
     }
     task.startedAt = now(); active.set(task.key, task); nextStart = now() + interval();
     if (task.toggle) watchToggles(); else task.timer = setTimeout(() => finish(task.key), task.durationMs);
